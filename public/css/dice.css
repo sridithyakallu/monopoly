@@ -1,0 +1,20 @@
+.dice-stage{display:flex;gap:16px;align-items:center;justify-content:center;perspective:600px;padding:20px}
+.dice-scene{width:60px;height:60px;perspective:600px;position:relative}
+.dice-cube{width:60px;height:60px;position:relative;transform-style:preserve-3d;transition:transform 0.1s;animation:none}
+.dice-face{position:absolute;width:60px;height:60px;background:linear-gradient(145deg,#ffffff,#f0f0f0);border:2px solid #ccc;border-radius:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;padding:8px;gap:4px;box-shadow:inset 0 0 6px rgba(0,0,0,0.06)}
+.dice-face .pip{width:12px;height:12px;border-radius:50%;background:radial-gradient(circle,#333,#111);flex-shrink:0}
+.face-1{transform:rotateY(0deg) translateZ(30px)}.face-2{transform:rotateY(180deg) translateZ(30px)}
+.face-3{transform:rotateY(-90deg) translateZ(30px)}.face-4{transform:rotateY(90deg) translateZ(30px)}
+.face-5{transform:rotateX(90deg) translateZ(30px)}.face-6{transform:rotateX(-90deg) translateZ(30px)}
+.face-1 .pip{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
+.face-2{justify-content:space-between;padding:10px 16px}.face-2 .pip:first-child{align-self:flex-start}.face-2 .pip:last-child{align-self:flex-end}
+.face-3{justify-content:space-between;padding:8px 12px;flex-direction:column;align-items:center}
+.face-3 .pip:first-child{align-self:flex-end}.face-3 .pip:last-child{align-self:flex-start}
+.face-4{display:grid;grid-template-columns:1fr 1fr;padding:10px 12px;gap:8px;align-items:center;justify-items:center}
+.face-5{display:grid;grid-template-columns:1fr 1fr;padding:10px 12px;gap:4px;align-items:center;justify-items:center}
+.face-5 .pip:nth-child(5){grid-column:1/3;justify-self:center}
+.face-6{display:grid;grid-template-columns:1fr 1fr;padding:8px 12px;gap:4px;align-items:center;justify-items:center}
+@keyframes diceRoll{0%{transform:rotateX(0) rotateY(0) rotateZ(0) translateY(0)}25%{transform:rotateX(450deg) rotateY(230deg) rotateZ(180deg) translateY(-40px)}50%{transform:rotateX(720deg) rotateY(540deg) rotateZ(360deg) translateY(-20px)}75%{transform:rotateX(990deg) rotateY(810deg) rotateZ(540deg) translateY(-10px)}}
+@keyframes diceBounce{0%{transform:var(--final) translateY(-8px)}50%{transform:var(--final) translateY(0)}75%{transform:var(--final) translateY(-3px)}100%{transform:var(--final) translateY(0)}}
+.dice-shadow{width:50px;height:10px;margin:0 auto;background:radial-gradient(ellipse,rgba(0,0,0,0.3),transparent);border-radius:50%;animation:shadowPulse 0.6s ease infinite alternate}
+@keyframes shadowPulse{from{transform:scaleX(1);opacity:0.4}to{transform:scaleX(0.6);opacity:0.15}}

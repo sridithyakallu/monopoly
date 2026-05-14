@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Hyderabad Monopoly</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>
+  .hero{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+  .hero h1{font-size:clamp(28px,7vw,42px);margin-bottom:4px}
+  .hero .sub{color:var(--muted);margin-bottom:32px;font-size:14px}
+  .role-grid{display:flex;flex-direction:column;gap:12px;width:100%;max-width:320px}
+  .role-btn{padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);cursor:pointer;transition:all 0.2s;text-align:left}
+  .role-btn:hover{border-color:var(--gold-dim);transform:translateY(-2px)}
+  .role-btn .role-icon{font-size:28px;margin-bottom:6px}
+  .role-btn .role-name{font-size:16px;font-weight:700;color:var(--cream)}
+  .role-btn .role-desc{font-size:12px;color:var(--muted)}
+  .form-card{width:100%;max-width:360px}
+</style>
+</head>
+<body>
+<div class="hero" id="role-select">
+  <h1 class="gold">Hyderabad Monopoly</h1>
+  <p class="sub">City of Pearls Edition</p>
+  <div class="role-grid">
+    <div class="role-btn" onclick="showForm('master')">
+      <div class="role-icon">👑</div>
+      <div class="role-name">Game Master</div>
+      <div class="role-desc">Create & control the game</div>
+    </div>
+    <div class="role-btn" onclick="showForm('team')">
+      <div class="role-icon">🎮</div>
+      <div class="role-name">Team</div>
+      <div class="role-desc">Join with your team code</div>
+    </div>
+    <div class="role-btn" onclick="showForm('spectator')">
+      <div class="role-icon">📺</div>
+      <div class="role-name">Spectator</div>
+      <div class="role-desc">Watch the leaderboard live</div>
+    </div>
+  </div>
+</div>
+
+<div class="hero hidden" id="form-master">
+  <h2 class="mb-16">Game Master</h2>
+  <div class="form-card">
+    <div class="input-group"><label>Admin PIN</label><input class="input" id="admin-pin" placeholder="Choose a PIN"></div>
+    <div class="input-group"><label>Starting Balance</label><input class="input" id="start-bal" type="number" value="1500000" placeholder="1500000"></div>
+    <button class="btn btn-gold btn-block btn-lg" onclick="createGame()">Create Game</button>
+    <div class="mt-16 hidden" id="game-join-section">
+      <div class="input-group"><label>Or join existing Game ID</label><input class="input" id="join-game-id" placeholder="Game ID"></div>
+      <button class="btn btn-outline btn-block" onclick="joinAsAdmin()">Join as Admin</button>
+    </div>
+    <button class="btn btn-outline btn-block mt-8" onclick="document.getElementById('game-join-section').classList.toggle('hidden')">Join Existing Game</button>
+    <button class="btn btn-outline btn-block mt-8" onclick="back()">Back</button>
+  </div>
+</div>
+
+<div class="hero hidden" id="form-team">
+  <h2 class="mb-16">Team Login</h2>
+  <div class="form-card">
+    <div class="input-group"><label>Game ID</label><input class="input" id="team-game-id" placeholder="e.g. a1b2c3d4"></div>
+    <div class="input-group"><label>Team Code</label><input class="input" id="team-code" placeholder="e.g. WARR1"></div>
+    <div class="input-group"><label>Team PIN</label><input class="input" id="team-pin" placeholder="4-digit PIN"></div>
+    <button class="btn btn-gold btn-block btn-lg" onclick="loginTeam()">Join Game</button>
+    <button class="btn btn-outline btn-block mt-8" onclick="back()">Back</button>
+  </div>
+</div>
+
+<div class="hero hidden" id="form-spectator">
+  <h2 class="mb-16">Spectator</h2>
+  <div class="form-card">
+    <div class="input-group"><label>Game ID</label><input class="input" id="spec-game-id" placeholder="e.g. a1b2c3d4"></div>
+    <button class="btn btn-gold btn-block btn-lg" onclick="joinSpectator()">Watch Game</button>
+    <button class="btn btn-outline btn-block mt-8" onclick="back()">Back</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+function showForm(role) {
+  document.getElementById('role-select').classList.add('hidden');
+  document.getElementById('form-' + (role === 'master' ? 'master' : role)).classList.remove('hidden');
+}
+function back() {
+  document.querySelectorAll('.hero').forEach(function(el) { el.classList.add('hidden'); });
+  document.getElementById('role-select').classList.remove('hidden');
+}
+async function createGame() {
+  var pin = document.getElementById('admin-pin').value.trim();
+  var bal = parseInt(document.getElementById('start-bal').value) || 1500000;
+  if (!pin) return toast('Enter an Admin PIN', true);
+  var res = await fetch('/api/game', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adminPin: pin, startingBalance: bal }) });
+  var data = await res.json();
+  if (data.error) return toast(data.error, true);
+  sessionStorage.setItem('gameId', data.gameId);
+  sessionStorage.setItem('adminPin', pin);
+  window.location.href = '/admin.html';
+}
+function joinAsAdmin() {
+  var gid = document.getElementById('join-game-id').value.trim();
+  var pin = document.getElementById('admin-pin').value.trim();
+  if (!gid || !pin) return toast('Enter Game ID and PIN', true);
+  sessionStorage.setItem('gameId', gid);
+  sessionStorage.setItem('adminPin', pin);
+  window.location.href = '/admin.html';
+}
+async function loginTeam() {
+  var gid = document.getElementById('team-game-id').value.trim();
+  var code = document.getElementById('team-code').value.trim().toUpperCase();
+  var pin = document.getElementById('team-pin').value.trim();
+  if (!gid || !code || !pin) return toast('Fill all fields', true);
+  var res = await fetch('/api/game/' + gid);
+  var data = await res.json();
+  if (data.error) return toast('Game not found', true);
+  var team = null;
+  for (var i = 0; i < data.teams.length; i++) {
+    if (data.teams[i].code === code && data.teams[i].pin === pin) { team = data.teams[i]; break; }
+  }
+  if (!team) return toast('Invalid code or PIN', true);
+  sessionStorage.setItem('gameId', gid);
+  sessionStorage.setItem('teamId', team.id);
+  sessionStorage.setItem('teamName', team.name);
+  window.location.href = '/team.html';
+}
+function joinSpectator() {
+  var gid = document.getElementById('spec-game-id').value.trim();
+  if (!gid) return toast('Enter Game ID', true);
+  sessionStorage.setItem('gameId', gid);
+  window.location.href = '/spectator.html';
+}
+function toast(msg, isError) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = isError ? 'var(--red)' : 'var(--gold-dim)';
+  el.classList.remove('hidden');
+  setTimeout(function() { el.classList.add('hidden'); }, 3000);
+}
+</script>
+</body>
+</html>

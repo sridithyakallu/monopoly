@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Spectator — Hyderabad Monopoly</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>.lb-row{display:flex;align-items:center;gap:12px;padding:12px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:8px}.lb-rank{font-size:24px;font-weight:700;color:var(--gold);min-width:36px;text-align:center;font-family:'DM Mono',monospace}.lb-dot{width:16px;height:16px;border-radius:50%}.lb-info{flex:1}.lb-name{font-weight:600;font-size:16px}.lb-stats{font-size:12px;color:var(--muted)}.lb-nw{font-family:'DM Mono',monospace;font-size:18px;color:var(--gold-light);font-weight:700}</style>
+</head>
+<body>
+<div class="container">
+  <div class="text-center mb-16" style="padding-top:24px"><div class="label">Live Leaderboard</div><h1 class="gold">Hyderabad Monopoly</h1><div class="round-badge" id="round-badge" style="margin-top:8px">Round 0</div></div>
+  <div id="leaderboard"></div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+var gameId = sessionStorage.getItem('gameId');
+if (!gameId) window.location.href = '/';
+var socket = io();
+socket.emit('join_game', gameId);
+socket.on('state_update', function(s) { render(s); });
+fetch('/api/game/' + gameId).then(function(r){return r.json()}).then(function(s) { render(s); });
+function render(state) {
+  if (!state) return;
+  document.getElementById('round-badge').textContent = 'Round ' + state.game.round;
+  var teams = state.teams.filter(function(t){return !t.is_bankrupt}).map(function(t) {
+    var props = state.properties.filter(function(p){return p.owner_id===t.id});
+    var assets = props.reduce(function(s,p){return s+(p.is_mortgaged?0:p.price)},0);
+    var debt = state.loans.filter(function(l){return l.team_id===t.id}).reduce(function(s,l){return s+l.remaining},0);
+    return { name:t.name, color:t.color, cash:t.cash, props:props.length, nw:t.cash+assets-debt, inJail:t.in_jail };
+  }).sort(function(a,b){return b.nw-a.nw});
+  document.getElementById('leaderboard').innerHTML = teams.map(function(t,i) {
+    return '<div class="lb-row"><div class="lb-rank">#'+(i+1)+'</div><div class="lb-dot" style="background:'+t.color+'"></div><div class="lb-info"><div class="lb-name">'+t.name+(t.inJail?' 🔒':'')+'</div><div class="lb-stats">'+fmt(t.cash)+' cash \u00b7 '+t.props+' properties</div></div><div class="lb-nw">'+fmt(t.nw)+'</div></div>';
+  }).join('');
+}
+function fmt(n) { if(!n&&n!==0)return '\u20b90'; var abs=Math.abs(n),sign=n<0?'-':''; if(abs>=100000)return sign+'\u20b9'+(abs/100000).toFixed(1)+'L'; if(abs>=1000)return sign+'\u20b9'+(abs/1000).toFixed(0)+'K'; return sign+'\u20b9'+abs; }
+</script>
+</body>
+</html>

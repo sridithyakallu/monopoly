@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Team — Hyderabad Monopoly</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/dice.css">
+<link rel="stylesheet" href="/css/board.css">
+<style>
+body{background:#0a0908}
+.page{display:flex;flex-direction:column;min-height:100dvh;max-width:680px;margin:0 auto;padding:6px;position:relative;z-index:1}
+.dice-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;animation:fadeIn 0.3s}
+.dice-overlay .dice-title{font-family:'Playfair Display',serif;font-size:24px;color:var(--gold)}
+.dice-overlay .dice-move{font-family:'DM Mono',monospace;font-size:16px;color:var(--cream);margin-top:8px}
+.stats-bar{display:flex;gap:4px;margin-top:6px;overflow-x:auto;padding:2px 0}
+.stat-pill{flex-shrink:0;display:flex;align-items:center;gap:4px;padding:4px 10px;background:var(--card);border:1px solid var(--border);border-radius:20px;font-size:11px;color:var(--muted);white-space:nowrap}
+.stat-pill strong{color:var(--cream)}
+.stat-pill .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="board-hud">
+    <div><div class="hud-team" id="team-label"></div><div class="hud-round" id="round-badge">Round 0</div></div>
+    <div class="hud-wallet" id="wallet-amount">₹0</div>
+    <div style="display:flex;gap:6px">
+      <button class="btn btn-outline btn-sm" onclick="showPanel('loans')">🏦</button>
+      <button class="btn btn-outline btn-sm" onclick="showPanel('portfolio')">📋</button>
+      <button class="btn btn-outline btn-sm" onclick="logout()">✕</button>
+    </div>
+  </div>
+  <div class="stats-bar" id="stats-bar"></div>
+  <div id="penalty-banner" class="hidden" style="background:#2a0e0e;border:1px solid #5a2020;border-radius:6px;padding:8px 12px;margin:4px 0;font-size:12px;color:var(--red)">⚠️ EMI Penalty — Cannot buy or build until debt cleared</div>
+  <div id="jail-banner" class="hidden" style="background:#2a1010;border:1px solid #5a2020;border-radius:6px;padding:8px 12px;margin:4px 0;display:flex;align-items:center;justify-content:space-between">
+    <span style="font-size:12px;color:var(--red)">🔒 In GHMC Jail <span id="jail-info"></span></span>
+    <button class="btn btn-red btn-sm" onclick="payBail()">₹50K Bail</button>
+  </div>
+  <div class="board-container"><div class="board" id="game-board"></div></div>
+  <div class="action-bar"><span class="muted" style="font-size:11px;padding:4px">Tap a square on the board for actions</span></div>
+</div>
+
+<div id="prop-modal" class="modal-overlay hidden" onclick="if(event.target===this)closeModal()"><div class="modal" id="prop-modal-content"></div></div>
+<div id="panel-modal" class="modal-overlay hidden" onclick="if(event.target===this)closePanel()"><div class="modal" id="panel-content"></div></div>
+
+<div id="dice-overlay" class="dice-overlay hidden">
+  <div class="dice-title">🎲 Rolling Dice</div>
+  <div class="dice-stage" id="dice-stage-overlay"></div>
+  <div class="dice-move dice-result-label" id="dice-result-text">Rolling...</div>
+  <div id="landing-info" class="hidden" style="margin-top:12px;max-width:340px;width:90%"></div>
+  <button class="btn btn-gold" id="dice-continue-btn" onclick="closeDice()">Continue</button>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/dice3d.js"></script>
+<script src="/js/board.js"></script>
+<script>
+var gameId = sessionStorage.getItem('gameId');
+var teamId = sessionStorage.getItem('teamId');
+if (!gameId || !teamId) window.location.href = '/';
+var socket = io();
+socket.emit('join_team', { gameId: gameId, teamId: teamId });
+var state = null, myTeam = null, pendingLandingPropId = null;
+
+socket.on('state_update', function(s) { state = s; render(); });
+socket.on('dice_rolled', function(data) {
+  var my = null;
+  for (var i = 0; i < data.rolls.length; i++) { if (data.rolls[i].teamId === teamId) { my = data.rolls[i]; break; } }
+  if (my) showDiceOverlay(my.d1, my.d2, my.total, my.isDouble, my.landing);
+});
+socket.on('action_result', function(r) { toast(r.msg, !r.ok); });
+socket.on('card_drawn', function(d) { toast((d.type==='chance'?'Chance':'Chest') + ': ' + d.card.text); });
+
+fetch('/api/game/' + gameId).then(function(r){return r.json()}).then(function(s) { state = s; render(); });
+
+function render() {
+  if (!state) return;
+  myTeam = null;
+  for (var i = 0; i < state.teams.length; i++) { if (state.teams[i].id === teamId) { myTeam = state.teams[i]; break; } }
+  if (!myTeam) return;
+  document.getElementById('round-badge').textContent = 'Round ' + state.game.round;
+  document.getElementById('wallet-amount').textContent = fmtMoney(myTeam.cash);
+  document.getElementById('team-label').textContent = myTeam.name;
+  document.getElementById('penalty-banner').classList.toggle('hidden', !myTeam.penalty);
+  document.getElementById('jail-banner').classList.toggle('hidden', !myTeam.in_jail);
+  if (myTeam.in_jail) document.getElementById('jail-info').textContent = '(Turn ' + myTeam.jail_turns + '/3)';
+  document.getElementById('stats-bar').innerHTML = state.teams.filter(function(t){return !t.is_bankrupt}).map(function(t) {
+    var isMe = t.id === teamId;
+    return '<div class="stat-pill" style="'+(isMe?'border-color:var(--gold-dim)':'')+'"><div class="dot" style="background:'+t.color+'"></div>'+(isMe?'<strong>You</strong>':t.name)+' <strong>'+fmtMoney(t.cash)+'</strong>'+(t.in_jail?' 🔒':'')+'</div>';
+  }).join('');
+  renderBoard('game-board', state.properties, state.teams, teamId);
+}
+
+function onSquareClick(propId, pos) {
+  var prop = null;
+  for (var i = 0; i < state.properties.length; i++) { if (state.properties[i].id === propId) { prop = state.properties[i]; break; } }
+  if (!prop || (prop.type !== 'color' && prop.type !== 'station')) return;
+  var owner = null;
+  if (prop.owner_id) { for (var j = 0; j < state.teams.length; j++) { if (state.teams[j].id === prop.owner_id) { owner = state.teams[j]; break; } } }
+  var isMyProp = prop.owner_id === teamId;
+  var levels = ['Plot','Apartment','Gated Community','Tech Park'];
+  var html = '';
+  if (prop.color_group) html += '<div style="height:10px;border-radius:4px 4px 0 0;background:'+getGroupColor(prop.color_group)+';margin:-20px -20px 12px"></div>';
+  html += '<h2 style="margin-bottom:4px">'+prop.name+'</h2>';
+  html += '<div class="small muted mb-8">'+(prop.type==='station'?'Station':prop.color_group.toUpperCase()+' group')+'</div>';
+  html += '<div class="card" style="font-size:12px;padding:10px"><div class="flex justify-between mb-8"><span>Price</span><strong>'+fmtMoney(prop.price)+'</strong></div><div class="flex justify-between mb-8"><span>Base Rent</span><strong>'+fmtMoney(prop.rent_0)+'</strong></div>';
+  if (prop.type === 'color') html += '<div class="flex justify-between mb-8"><span>Apartment</span><strong>'+fmtMoney(prop.rent_1)+'</strong></div><div class="flex justify-between mb-8"><span>Gated Community</span><strong>'+fmtMoney(prop.rent_2)+'</strong></div><div class="flex justify-between"><span>Tech Park</span><strong>'+fmtMoney(prop.rent_3)+'</strong></div>';
+  html += '</div>';
+  if (!prop.owner_id) {
+    var canBuy = myTeam.cash >= prop.price && !myTeam.penalty;
+    html += '<button class="btn btn-gold btn-block btn-lg mt-16" onclick="buyProp('+prop.id+')" '+(canBuy?'':'disabled')+'>Buy for '+fmtMoney(prop.price)+'</button>';
+    if (!canBuy) html += '<div class="small" style="color:var(--red);text-align:center;margin-top:6px">'+(myTeam.penalty?'Clear penalty first':'Not enough cash')+'</div>';
+  } else if (isMyProp) {
+    html += '<div class="badge badge-gold mb-8 mt-8">You own this</div>';
+    if (prop.building_level > 0) html += '<div class="small mb-8">Current: <strong>'+levels[prop.building_level]+'</strong></div>';
+    html += '<div class="grid-2 mt-8">';
+    if (prop.type==='color' && prop.building_level<3 && !prop.is_mortgaged && !myTeam.penalty) { var cost=prop['build_cost_'+(prop.building_level+1)]; html += '<button class="btn btn-green btn-block" onclick="build('+prop.id+')" '+(myTeam.cash>=cost?'':'disabled')+'>Build '+fmtMoney(cost)+'</button>'; }
+    if (prop.building_level > 0) html += '<button class="btn btn-outline btn-block" onclick="sellBld('+prop.id+')">Sell Building</button>';
+    if (!prop.is_mortgaged && prop.building_level===0) html += '<button class="btn btn-outline btn-block" onclick="mortgage('+prop.id+')">Mortgage ('+fmtMoney(Math.floor(prop.price/2))+')</button>';
+    if (prop.is_mortgaged) { var uc=Math.floor(prop.price*0.55); html += '<button class="btn btn-outline btn-block" onclick="unmortgage('+prop.id+')" '+(myTeam.cash>=uc?'':'disabled')+'>Unmortgage ('+fmtMoney(uc)+')</button>'; }
+    html += '</div>';
+  } else {
+    html += '<div style="margin:12px 0"><div class="prop-owner" style="background:'+owner.color+';padding:6px 12px;border-radius:6px;display:inline-block">'+owner.name+'</div></div>';
+    var rent = getCurrentRent(prop);
+    html += '<div class="card red-border"><div class="flex justify-between"><span>Rent Due</span><strong style="color:var(--red)">'+fmtMoney(rent)+'</strong></div></div>';
+  }
+  html += '<button class="btn btn-outline btn-block mt-16" onclick="closeModal()">Close</button>';
+  document.getElementById('prop-modal-content').innerHTML = html;
+  document.getElementById('prop-modal').classList.remove('hidden');
+}
+
+function showDiceOverlay(d1, d2, total, isDouble, landing) {
+  var overlay = document.getElementById('dice-overlay');
+  overlay.classList.remove('hidden');
+  document.getElementById('dice-stage-overlay').innerHTML = buildDiceCube('ov_d1') + buildDiceCube('ov_d2');
+  document.getElementById('dice-result-text').innerHTML = '<span style="color:var(--gold)">Rolling...</span>';
+  document.getElementById('landing-info').classList.add('hidden');
+  pendingLandingPropId = null;
+  document.getElementById('dice-continue-btn').textContent = 'Continue';
+  document.getElementById('dice-continue-btn').className = 'btn btn-gold';
+  rollDice3D('ov_d1', d1, 1200);
+  rollDice3D('ov_d2', d2, 1400);
+  setTimeout(function() {
+    document.getElementById('dice-result-text').innerHTML = 'Move <strong>'+total+'</strong> spaces '+(isDouble?'<span class="doubles-tag">DOUBLES!</span>':'');
+    setTimeout(function() { showLandingInfo(landing); }, 400);
+  }, 1600);
+}
+
+function showLandingInfo(landing) {
+  if (!landing) return;
+  var el = document.getElementById('landing-info');
+  var html = '';
+  var salary = landing.passedGo ? '<div style="color:#27ae60;font-size:13px;margin-bottom:8px">Passed Charminar — Collected ₹2L salary!</div>' : '';
+  if (landing.type === 'unowned') {
+    html = salary + '<div class="card gold-border" style="text-align:center"><div style="font-size:16px;font-weight:600;color:var(--cream)">'+landing.propName+'</div><div style="font-size:24px;color:var(--gold);font-weight:700;margin:8px 0">'+fmtMoney(landing.price)+'</div><div class="small muted">This property is available!</div></div>';
+    pendingLandingPropId = landing.propId;
+    document.getElementById('dice-continue-btn').textContent = 'View & Buy';
+    document.getElementById('dice-continue-btn').className = 'btn btn-gold btn-lg';
+  } else if (landing.type === 'rent') {
+    html = salary + '<div class="card red-border" style="text-align:center"><div style="font-size:14px;color:var(--cream)">'+landing.propName+'</div><div style="font-size:22px;color:var(--red);font-weight:700;margin:8px 0">-'+fmtMoney(landing.amount)+'</div><div class="small muted">Rent paid to <strong>'+landing.ownerName+'</strong></div></div>';
+  } else if (landing.type === 'tax') {
+    html = salary + '<div class="card" style="text-align:center;border-color:#f48fb1"><div style="font-size:14px">'+landing.msg+'</div><div style="font-size:22px;color:var(--red);font-weight:700;margin:8px 0">-'+fmtMoney(landing.amount)+'</div></div>';
+  } else if (landing.type === 'gotojail') {
+    html = '<div class="card red-border" style="text-align:center"><div style="font-size:28px">🔒</div><div style="font-size:16px;color:var(--red);font-weight:700">Go to GHMC Jail!</div></div>';
+  } else if (landing.type === 'jail_stay') {
+    html = '<div class="card" style="text-align:center;border-color:#5a2020"><div style="font-size:28px">🔒</div><div style="font-size:14px;color:var(--red)">'+landing.msg+'</div></div>';
+  } else if (landing.type === 'chance') {
+    html = salary + '<div class="card" style="text-align:center;border-color:var(--orange)"><div style="font-size:28px">🎴</div><div style="font-size:14px;color:var(--cream)">Chance! Game Master draws a card.</div></div>';
+  } else if (landing.type === 'chest') {
+    html = salary + '<div class="card" style="text-align:center;border-color:#ab47bc"><div style="font-size:28px">📜</div><div style="font-size:14px;color:var(--cream)">Community Chest! Game Master draws a card.</div></div>';
+  } else if (landing.type === 'own_property') {
+    html = salary + '<div class="card green-border" style="text-align:center"><div style="font-size:14px;color:#27ae60">Your property! No rent.</div></div>';
+  } else if (landing.type === 'go') {
+    html = '<div class="card gold-border" style="text-align:center"><div style="font-size:14px;color:var(--gold)">Landed on Charminar! Collected ₹2L</div></div>';
+  } else if (landing.type === 'parking') {
+    html = salary + '<div class="card" style="text-align:center"><div style="font-size:14px;color:var(--cream)">Free Parking at Hussain Sagar. Relax!</div></div>';
+  } else { html = salary + (landing.msg ? '<div class="card" style="text-align:center"><div class="small">'+landing.msg+'</div></div>' : ''); }
+  if (html) { el.innerHTML = html; el.classList.remove('hidden'); }
+}
+
+function closeDice() {
+  document.getElementById('dice-overlay').classList.add('hidden');
+  if (pendingLandingPropId && state) {
+    var prop = null;
+    for (var i = 0; i < state.properties.length; i++) { if (state.properties[i].id === pendingLandingPropId) { prop = state.properties[i]; break; } }
+    if (prop && !prop.owner_id) setTimeout(function() { onSquareClick(pendingLandingPropId, prop.position); }, 200);
+    pendingLandingPropId = null;
+  }
+}
+
+function showPanel(type) {
+  document.getElementById('panel-content').innerHTML = type === 'loans' ? renderLoansPanel() : renderPortfolioPanel();
+  document.getElementById('panel-modal').classList.remove('hidden');
+}
+function closePanel() { document.getElementById('panel-modal').classList.add('hidden'); }
+
+function renderLoansPanel() {
+  var slabs = [{p:500000,r:5},{p:1000000,r:8},{p:2000000,r:10}];
+  var html = '<h2>Bank & Loans</h2><div class="label mb-8">Take a Loan</div><div class="grid-3 mb-16">';
+  html += slabs.map(function(s,i) {
+    var total = Math.floor(s.p*1.1), emi = Math.floor(total/s.r);
+    return '<div class="card text-center" style="cursor:pointer" onclick="takeLoan('+i+')"><div style="font-size:18px;color:var(--gold);font-weight:700">'+fmtMoney(s.p)+'</div><div class="small muted">Total: '+fmtMoney(total)+'</div><div class="small muted">EMI: '+fmtMoney(emi)+'/rd</div><div class="small muted">'+s.r+' rounds</div></div>';
+  }).join('') + '</div>';
+  var myLoans = state.loans.filter(function(l){return l.team_id===teamId});
+  html += '<div class="label mb-8">Active Loans</div>';
+  html += myLoans.length ? myLoans.map(function(l) {
+    return '<div class="card red-border mb-8"><div class="flex items-center justify-between"><div><div class="small" style="color:var(--red)">Remaining: '+fmtMoney(l.remaining)+'</div><div class="small muted">EMI: '+fmtMoney(l.emi_per_round)+'/round \u00b7 '+(l.total_rounds-l.rounds_paid)+' left</div></div><button class="btn btn-outline btn-sm" onclick="repayLoan(\''+l.id+'\')" '+(myTeam.cash<l.remaining?'disabled':'')+'>Repay</button></div></div>';
+  }).join('') : '<div class="muted small">No active loans</div>';
+  html += '<button class="btn btn-outline btn-block mt-16" onclick="closePanel()">Close</button>';
+  return html;
+}
+
+function renderPortfolioPanel() {
+  var myProps = state.properties.filter(function(p){return p.owner_id===teamId});
+  var levels = ['Plot','Apartment','Gated Community','Tech Park'];
+  var html = '<h2>Your Portfolio</h2>';
+  html += myProps.length ? myProps.map(function(p) {
+    return '<div class="card mb-8" style="padding:0;overflow:hidden">'+(p.color_group?'<div style="height:6px;background:'+getGroupColor(p.color_group)+'"></div>':'')+'<div style="padding:10px"><div class="flex justify-between items-center"><div><strong>'+p.name+'</strong><div class="small muted">'+(p.type==='station'?'Station':levels[p.building_level])+' \u00b7 '+fmtMoney(p.price)+'</div>'+(p.is_mortgaged?'<span class="badge badge-red">MORTGAGED</span>':'')+'</div></div></div></div>';
+  }).join('') : '<div class="text-center muted mt-16">No properties yet</div>';
+  var totalAssets = myProps.reduce(function(s,p){return s+(p.is_mortgaged?0:p.price)},0);
+  var totalDebt = state.loans.filter(function(l){return l.team_id===teamId}).reduce(function(s,l){return s+l.remaining},0);
+  var nw = myTeam.cash + totalAssets - totalDebt;
+  html += '<div class="card gold-border mt-16"><div class="flex justify-between"><span>Cash</span><strong>'+fmtMoney(myTeam.cash)+'</strong></div><div class="flex justify-between"><span>Properties</span><strong>'+fmtMoney(totalAssets)+'</strong></div><div class="flex justify-between"><span>Loans</span><strong style="color:var(--red)">-'+fmtMoney(totalDebt)+'</strong></div><div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px" class="flex justify-between"><span class="gold">Net Worth</span><strong class="gold">'+fmtMoney(nw)+'</strong></div></div>';
+  html += '<button class="btn btn-outline btn-block mt-16" onclick="closePanel()">Close</button>';
+  return html;
+}
+
+function getCurrentRent(p) {
+  if (p.is_mortgaged || !p.owner_id) return 0;
+  if (p.type === 'station') { var c=state.properties.filter(function(x){return x.type==='station'&&x.owner_id===p.owner_id&&!x.is_mortgaged}).length; return [0,50000,100000,200000,400000][c]||0; }
+  if (p.building_level > 0) return p['rent_'+p.building_level];
+  var group=state.properties.filter(function(x){return x.color_group===p.color_group&&x.type==='color'}), owned=group.filter(function(x){return x.owner_id===p.owner_id}).length;
+  return owned===group.length ? p.rent_0*2 : p.rent_0;
+}
+function getGroupColor(g) { return {brown:'#795548',lblue:'#4fc3f7',pink:'#f06292',orange:'#ff9800',red:'#e53935',yellow:'#fdd835',green:'#43a047'}[g]||'#888'; }
+function fmtMoney(n) { if(n===undefined||n===null)return '\u20b90'; var abs=Math.abs(n),sign=n<0?'-':''; if(abs>=100000)return sign+'\u20b9'+(abs/100000).toFixed(1)+'L'; if(abs>=1000)return sign+'\u20b9'+(abs/1000).toFixed(0)+'K'; return sign+'\u20b9'+abs; }
+
+function buyProp(id) { socket.emit('buy_property',{teamId:teamId,propertyId:id}); closeModal(); }
+function build(id) { socket.emit('build',{teamId:teamId,propertyId:id}); closeModal(); }
+function sellBld(id) { socket.emit('sell_building',{teamId:teamId,propertyId:id}); closeModal(); }
+function mortgage(id) { socket.emit('mortgage',{teamId:teamId,propertyId:id}); closeModal(); }
+function unmortgage(id) { socket.emit('unmortgage',{teamId:teamId,propertyId:id}); closeModal(); }
+function takeLoan(i) { if(confirm('Take this loan? EMI deducted every round.')){socket.emit('take_loan',{teamId:teamId,slabIndex:i});closePanel()} }
+function repayLoan(id) { socket.emit('repay_loan',{teamId:teamId,loanId:id}); closePanel(); }
+function payBail() { socket.emit('pay_bail',{teamId:teamId}); }
+function closeModal() { document.getElementById('prop-modal').classList.add('hidden'); }
+function toast(msg,isError) { var el=document.getElementById('toast');el.textContent=msg;el.style.borderColor=isError?'var(--red)':'var(--gold-dim)';el.classList.remove('hidden');setTimeout(function(){el.classList.add('hidden')},3500) }
+function logout() { sessionStorage.clear(); window.location.href='/'; }
+</script>
+</body>
+</html>

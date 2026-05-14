@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Admin — Hyderabad Monopoly</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/dice.css">
+</head>
+<body>
+<div class="container wide">
+  <div class="flex items-center justify-between mb-16" style="padding:12px 0;border-bottom:1px solid var(--border)">
+    <div><div class="label">Game Master</div><div class="flex items-center gap-8"><h2 style="margin:0">Hyderabad Monopoly</h2><span class="round-badge" id="round-badge">Round 0</span></div></div>
+    <div class="flex gap-8"><span class="badge badge-gold" id="game-id-badge"></span><button class="btn btn-outline btn-sm" onclick="logout()">Exit</button></div>
+  </div>
+  <div class="tabs" id="admin-tabs">
+    <button class="tab active" data-tab="control">🎲 Control</button>
+    <button class="tab" data-tab="teams">👥 Teams</button>
+    <button class="tab" data-tab="properties">🏠 Properties</button>
+    <button class="tab" data-tab="cards">🃏 Cards</button>
+    <button class="tab" data-tab="logs">📋 Logs</button>
+  </div>
+  <div id="tab-control" class="tab-content">
+    <button class="roll-btn mb-16" onclick="rollAll()">🎲 Roll All Dice & Start Round</button>
+    <div id="dice-results" class="hidden"><h3 class="mb-8">Dice Results — Round <span id="dice-round"></span></h3><div id="dice-list"></div></div>
+    <div id="emi-results" class="hidden mt-16"><h3 class="mb-8" style="color:var(--red)">EMI Deductions</h3><div id="emi-list"></div></div>
+    <div class="card gold-border mt-16"><h3>Add Team</h3><div class="flex gap-8"><input class="input" id="new-team-name" placeholder="Team Name" style="flex:1"><button class="btn btn-gold" onclick="addTeam()">Add</button></div><div id="team-created" class="hidden mt-8 card green-border" style="font-size:12px"></div></div>
+    <div class="card mt-16"><h3>Adjust Funds</h3><div class="input-group"><label>Team</label><select class="input" id="adjust-team"></select></div><div class="grid-2"><div class="input-group"><label>Amount</label><input class="input" id="adjust-amount" type="number" placeholder="50000"></div><div class="input-group"><label>Reason</label><input class="input" id="adjust-reason" placeholder="Penalty/Reward"></div></div><div class="grid-2 mt-8"><button class="btn btn-green btn-block" onclick="adjustFunds(1)">+ Add</button><button class="btn btn-red btn-block" onclick="adjustFunds(-1)">- Deduct</button></div></div>
+  </div>
+  <div id="tab-teams" class="tab-content hidden"><div id="teams-list"></div></div>
+  <div id="tab-properties" class="tab-content hidden"><div id="properties-grid" class="grid-3"></div></div>
+  <div id="tab-cards" class="tab-content hidden">
+    <div class="grid-2 mb-16"><button class="btn btn-outline btn-block" onclick="drawCard('chance')">🎴 Draw Chance</button><button class="btn btn-outline btn-block" onclick="drawCard('chest')">🎴 Draw Community Chest</button></div>
+    <div id="drawn-card" class="hidden card gold-border"><div class="label mb-8" id="card-type-label"></div><p id="card-text" style="font-size:15px;color:var(--cream)"></p><div class="mt-16"><div class="input-group"><label>Apply to Team</label><select class="input" id="card-team"></select></div><button class="btn btn-gold btn-block" onclick="applyCard()">Apply Card Effect</button></div></div>
+  </div>
+  <div id="tab-logs" class="tab-content hidden"><div id="logs-list" class="card" style="max-height:60vh;overflow-y:auto"></div></div>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/dice3d.js"></script>
+<script>
+var gameId = sessionStorage.getItem('gameId');
+var adminPin = sessionStorage.getItem('adminPin');
+if (!gameId || !adminPin) window.location.href = '/';
+var socket = io();
+socket.emit('join_game', gameId);
+document.getElementById('game-id-badge').textContent = gameId;
+var state = null, currentCard = null;
+
+document.querySelectorAll('#admin-tabs .tab').forEach(function(t) {
+  t.addEventListener('click', function() {
+    document.querySelectorAll('#admin-tabs .tab').forEach(function(x){x.classList.remove('active')});
+    document.querySelectorAll('.tab-content').forEach(function(x){x.classList.add('hidden')});
+    t.classList.add('active');
+    document.getElementById('tab-' + t.dataset.tab).classList.remove('hidden');
+  });
+});
+
+socket.on('state_update', function(s) { state = s; render(); });
+socket.on('dice_rolled', function(data) { showDiceResults(data); });
+socket.on('card_drawn', function(d) {
+  currentCard = d.card;
+  document.getElementById('drawn-card').classList.remove('hidden');
+  document.getElementById('card-type-label').textContent = d.type === 'chance' ? 'CHANCE' : 'COMMUNITY CHEST';
+  document.getElementById('card-text').textContent = d.card.text;
+});
+socket.on('error_msg', function(msg) { toast(msg, true); });
+socket.on('action_result', function(r) { toast(r.msg, !r.ok); });
+
+fetch('/api/game/' + gameId).then(function(r){return r.json()}).then(function(s) { state = s; render(); });
+
+function render() {
+  if (!state) return;
+  document.getElementById('round-badge').textContent = 'Round ' + state.game.round;
+  renderTeams(); renderProperties(); renderLogs(); updateSelects();
+}
+function renderTeams() {
+  document.getElementById('teams-list').innerHTML = state.teams.map(function(t) {
+    var props = state.properties.filter(function(p){return p.owner_id===t.id});
+    var totalDebt = state.loans.filter(function(l){return l.team_id===t.id}).reduce(function(s,l){return s+l.remaining},0);
+    var nw = t.cash + props.reduce(function(s,p){return s+(p.is_mortgaged?0:p.price)},0) - totalDebt;
+    return '<div class="team-chip" style="border-left:3px solid '+t.color+'"><div class="team-dot" style="background:'+t.color+'"></div><div class="team-info"><div class="team-name">'+t.name+(t.is_bankrupt?' <span class="badge badge-red">BANKRUPT</span>':'')+'</div><div class="team-cash">'+fmt(t.cash)+' cash \u00b7 '+props.length+' props \u00b7 NW: '+fmt(nw)+'</div><div class="small muted">Code: '+t.code+' \u00b7 PIN: '+t.pin+' \u00b7 Pos: '+t.position+' \u00b7 Dice: '+t.last_dice_1+'+'+t.last_dice_2+'='+(t.last_dice_1+t.last_dice_2)+(t.in_jail?' \u00b7 \ud83d\udd12 JAIL':'')+'</div></div></div>';
+  }).join('');
+}
+function renderProperties() {
+  var el = document.getElementById('properties-grid');
+  el.innerHTML = state.properties.filter(function(p){return p.type==='color'||p.type==='station'}).map(function(p) {
+    var owner = state.teams.find(function(t){return t.id===p.owner_id});
+    var levels = ['Plot','Apt','Gated','Tech Park'];
+    return '<div class="prop-card '+(p.is_mortgaged?'mortgaged':'')+'"><div class="color-pip pip-'+(p.type==='station'?'station':p.color_group||'')+'"></div><div class="prop-body"><div class="prop-name">'+p.name+'</div><div class="prop-price">'+fmt(p.price)+'</div>'+(owner?'<div class="prop-owner" style="background:'+owner.color+'">'+owner.name+'</div>':'<div class="small muted">Unowned</div>')+(p.building_level>0?'<div class="small" style="color:var(--green)">'+levels[p.building_level]+'</div>':'')+'</div></div>';
+  }).join('');
+}
+function renderLogs() {
+  document.getElementById('logs-list').innerHTML = state.logs.map(function(l){return '<div class="log-item"><span class="log-time">R'+(l.round||0)+'</span><span>'+l.description+'</span></div>'}).join('') || '<div class="log-item muted">No activity yet</div>';
+}
+function updateSelects() {
+  var opts = state.teams.filter(function(t){return !t.is_bankrupt}).map(function(t){return '<option value="'+t.id+'">'+t.name+'</option>'}).join('');
+  ['adjust-team','card-team'].forEach(function(id){var el=document.getElementById(id);if(el)el.innerHTML=opts});
+}
+
+var diceCounter = 0;
+function showDiceResults(data) {
+  document.getElementById('dice-results').classList.remove('hidden');
+  document.getElementById('dice-round').textContent = data.round;
+  diceCounter++;
+  var batch = diceCounter;
+  document.getElementById('dice-list').innerHTML = data.rolls.map(function(r, i) {
+    var team = state ? state.teams.find(function(t){return t.id===r.teamId}) : null;
+    var color = team ? team.color : '#888';
+    var c1 = 'ad1_'+batch+'_'+i, c2 = 'ad2_'+batch+'_'+i;
+    var landingMsg = r.landing ? r.landing.msg : '';
+    return '<div class="team-chip" style="border-left:3px solid '+color+'"><div class="dice-stage" style="padding:8px;gap:10px">'+buildDiceCube(c1)+buildDiceCube(c2)+'</div><div class="team-info"><div class="team-name">'+r.teamName+'</div><div class="dice-result-label" id="res_'+batch+'_'+i+'"><span style="color:var(--gold)">Rolling...</span></div></div></div>';
+  }).join('');
+  data.rolls.forEach(function(r, i) {
+    setTimeout(function() {
+      rollDice3D('ad1_'+batch+'_'+i, r.d1, 1200);
+      rollDice3D('ad2_'+batch+'_'+i, r.d2, 1400);
+      setTimeout(function() {
+        var el = document.getElementById('res_'+batch+'_'+i);
+        var msg = r.landing ? ' \u2192 ' + r.landing.msg : '';
+        if (el) el.innerHTML = '<strong>'+r.d1+' + '+r.d2+' = '+r.total+'</strong>'+(r.isDouble?' <span class="doubles-tag">DOUBLES!</span>':'')+'<div class="small muted" style="margin-top:2px">'+msg+'</div>';
+      }, 1600);
+    }, i * 200);
+  });
+  if (data.emiResults.length) {
+    document.getElementById('emi-results').classList.remove('hidden');
+    document.getElementById('emi-list').innerHTML = data.emiResults.map(function(e){return '<div class="team-chip"><div class="team-info"><div class="team-name">'+e.teamName+'</div><div class="small">'+(e.status==='failed'?'EMI FAILED \u2014 penalty added':'EMI paid: '+fmt(e.amount))+'</div></div></div>'}).join('');
+  } else { document.getElementById('emi-results').classList.add('hidden'); }
+}
+
+function rollAll() { socket.emit('roll_all', { gameId: gameId, adminPin: adminPin }); }
+function addTeam() {
+  var name = document.getElementById('new-team-name').value.trim();
+  if (!name) return;
+  fetch('/api/game/'+gameId+'/team', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:name}) })
+    .then(function(r){return r.json()}).then(function(data) {
+      if (data.error) return toast(data.error, true);
+      document.getElementById('team-created').classList.remove('hidden');
+      document.getElementById('team-created').innerHTML = '<strong>'+data.name+'</strong> added!<br>Code: <strong>'+data.code+'</strong> \u00b7 PIN: <strong>'+data.pin+'</strong>';
+      document.getElementById('new-team-name').value = '';
+      socket.emit('request_state', { gameId: gameId });
+    });
+}
+function adjustFunds(sign) {
+  var teamId = document.getElementById('adjust-team').value;
+  var amount = parseInt(document.getElementById('adjust-amount').value) || 0;
+  var reason = document.getElementById('adjust-reason').value || 'Admin adjustment';
+  if (!teamId || !amount) return toast('Enter team and amount', true);
+  socket.emit('adjust_funds', { gameId:gameId, adminPin:adminPin, teamId:teamId, amount:amount*sign, reason:reason });
+}
+function drawCard(type) { socket.emit('draw_card', { gameId:gameId, type:type }); }
+function applyCard() {
+  if (!currentCard) return;
+  socket.emit('apply_card', { gameId:gameId, adminPin:adminPin, teamId:document.getElementById('card-team').value, card:currentCard });
+  currentCard = null;
+  document.getElementById('drawn-card').classList.add('hidden');
+}
+function fmt(n) {
+  if (n===undefined||n===null) return '\u20b90';
+  var abs=Math.abs(n),sign=n<0?'-':'';
+  if(abs>=100000)return sign+'\u20b9'+(abs/100000).toFixed(1)+'L';
+  if(abs>=1000)return sign+'\u20b9'+(abs/1000).toFixed(0)+'K';
+  return sign+'\u20b9'+abs;
+}
+function toast(msg,isError){var el=document.getElementById('toast');el.textContent=msg;el.style.borderColor=isError?'var(--red)':'var(--gold-dim)';el.classList.remove('hidden');setTimeout(function(){el.classList.add('hidden')},3000)}
+function logout(){sessionStorage.clear();window.location.href='/'}
+</script>
+</body>
+</html>
